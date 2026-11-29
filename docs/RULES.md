@@ -64,31 +64,52 @@ Rule 10 (strength=0.052, bias=+3.756): IF log1p_credit_amount is High AND log1p_
 - **`status_savings_rate` (all `Any`):** `< 100 DM` (36.0% bad), `100 to < 500 DM` (33.0% bad), `unknown/ no savings account` (17.5% bad), `500 to < 1000 DM` (17.5% bad), `>= 1000 DM` (12.5% bad).
 - **`years_employment_rate` (all `Any`):** `< 1 year` (40.7% bad), `unemployed` (37.1% bad), `1 to < 4 years` (30.7% bad), `4 to < 7 years` (22.4% bad), `>= 7 years` (25.3% bad).
 
+### Early Stopping & Premise Parameters (Before vs After Training)
+
+- **Early-stopping best epoch:** **Epoch 1** (of 9 epochs recorded in `val_history`; `patience = 8`, `val_mse = 0.245677`).
+- **Did Adam change the premise parameters?** **No.** Because Epoch 1 (initial quantile MFs + LSE) already achieved the lowest validation MSE, early stopping restored the Epoch-1 snapshot after 8 non-improving epochs. Every MF's final centre and sigma is identical to its initial value (`Diff = 0.000000`).
+- **Are MF centres exact data quartiles?** **Yes** — they match the exact 25th/75th percentiles (and median for 1-MF inputs) of the internal early-stopping training split (`ES_Tr`, 85% of the 800-row training set = 680 rows).
+
+| Input | MF | Init `c` | Final `c` | Diff `c` | Init `sigma` | Final `sigma` | Diff `sigma` | `ES_Tr` Q25/Q75 (or Med) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `log1p_credit_amount` | Low | 0.395511 | 0.395511 | 0.000000 | 0.424661 | 0.424661 | 0.000000 | 0.395511 |
+| `log1p_credit_amount` | High | 0.647917 | 0.647917 | 0.000000 | 0.424661 | 0.424661 | 0.000000 | 0.647917 |
+| `log1p_month_duration` | Low | 0.381985 | 0.381985 | 0.000000 | 0.424661 | 0.424661 | 0.000000 | 0.381985 |
+| `log1p_month_duration` | High | 0.643406 | 0.643406 | 0.000000 | 0.424661 | 0.424661 | 0.000000 | 0.643406 |
+| `status_account_rate` | Low | 0.000000 | 0.000000 | 0.000000 | 0.424661 | 0.424661 | 0.000000 | 0.000000 |
+| `status_account_rate` | High | 1.000000 | 1.000000 | 0.000000 | 0.424661 | 0.424661 | 0.000000 | 1.000000 |
+| `credit_history_rate` | Low | 0.633440 | 0.633440 | 0.000000 | 0.424661 | 0.424661 | 0.000000 | 0.633440 |
+| `credit_history_rate` | High | 1.000000 | 1.000000 | 0.000000 | 0.424661 | 0.424661 | 0.000000 | 1.000000 |
+| `status_savings_rate` | Any | 0.000000 | 0.000000 | 0.000000 | 0.546698 | 0.546698 | 0.000000 | 0.000000 |
+| `years_employment_rate` | Any | 0.448825 | 0.448825 | 0.000000 | 0.536408 | 0.536408 | 0.000000 | 0.448825 |
+
 ---
 
-## 3. All 16 Rules: Plain-English IF, Sugeno Consequents ($p_1 \dots p_6, r$), and Mean Firing Strength
+## 3. All 16 Rules: Plain-English IF, Mean Firing Strength, and Sugeno Consequents ($p_1 \dots p_6, r$)
 
 Consequent equation: $f_r(x) = p_1 x_{\text{amt}} + p_2 x_{\text{dur}} + p_3 x_{\text{acct}} + p_4 x_{\text{hist}} + p_5 x_{\text{sav}} + p_6 x_{\text{emp}} + r$.
-The **5 most active rules** (highest mean $\bar{w}$ on training/full data) are marked with **[TOP 5]**.
+The **5 most active rules** (highest mean $\bar{w}$ on full data) are marked with **[TOP 5]**.
 
-| Rule | Mean $\bar{w}$ | Plain-English IF | $p_1$ (Amt) | $p_2$ (Dur) | $p_3$ (Acct) | $p_4$ (Hist) | $p_5$ (Sav) | $p_6$ (Emp) | $r$ (Bias) | Consequent Effect |
-|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
-| **1** **[TOP 5]** | 0.070 | Small loan, short duration, risky checking, non-critical history | -8.225 | -4.022 | +1.820 | +2.783 | +4.126 | +4.761 | -1.124 | Larger amount/duration push score down; better account/history/savings/employment push score up. |
-| **2** | 0.053 | Small loan, short duration, risky checking, critical/good history | +2.568 | -6.981 | -3.059 | -0.332 | +0.587 | -4.527 | +2.250 | Longer duration and employment rate pull score down; higher amount/savings push it up. |
-| **3** | 0.068 | Small loan, short duration, healthy/no checking, non-critical history | -0.468 | -2.145 | +0.798 | -2.530 | +0.486 | +1.288 | +1.777 | Longer duration lowers score; healthy checking/employment/savings raise score. |
-| **4** | 0.058 | Small loan, short duration, healthy/no checking, critical/good history | +1.617 | -6.581 | +6.626 | -1.499 | -2.279 | -3.447 | -3.727 | Longer duration lowers score; stronger checking account raises score strongly. |
-| **5** **[TOP 5]** | 0.072 | Small loan, long duration, risky checking, non-critical history | +9.359 | -4.758 | +5.668 | -4.674 | -4.033 | +0.018 | -4.976 | Negative bias (-4.98) and longer duration lower score; better checking/amount raise it. |
-| **6** | 0.053 | Small loan, long duration, risky checking, critical/good history | +9.864 | +0.345 | -1.260 | +0.345 | -3.381 | +5.326 | -2.078 | Higher amount and employment push score up; negative bias (-2.08) pulls baseline down. |
-| **7** | 0.067 | Small loan, long duration, healthy/no checking, non-critical history | +1.396 | +0.846 | +0.820 | -10.752 | -1.129 | -6.084 | +3.309 | Positive bias (+3.31); strong negative weight on history/employment offsets it. |
-| **8** | 0.057 | Small loan, long duration, healthy/no checking, critical/good history | +5.156 | -2.149 | +10.282 | +3.108 | +4.256 | +2.310 | -3.875 | Better checking, savings, history, employment all push score strongly up; duration pushes down. |
-| **9** **[TOP 5]** | 0.069 | Large loan, short duration, risky checking, non-critical history | -2.549 | +11.153 | -1.443 | +2.529 | -4.491 | -0.861 | +1.380 | Higher loan amount and lower savings push score down; longer duration within short band raises it. |
-| **10** | 0.052 | Large loan, short duration, risky checking, critical/good history | -4.893 | +6.001 | +6.846 | -0.289 | +1.610 | -1.046 | +3.756 | Larger amount pulls score down; better checking and savings push it up. |
-| **11** | 0.066 | Large loan, short duration, healthy/no checking, non-critical history | -4.723 | +1.212 | -6.849 | +11.445 | +0.278 | +4.716 | +0.461 | Larger amount pulls score down; better credit history and employment push it strongly up. |
-| **12** | 0.057 | Large loan, short duration, healthy/no checking, critical/good history | +0.597 | +0.371 | -3.490 | -0.330 | -1.057 | -6.055 | +2.324 | Positive bias (+2.32); higher employment/checking coefficients compensate for other rules. |
-| **13** **[TOP 5]** | 0.075 | Large loan, long duration, risky checking, non-critical history | -6.209 | +0.441 | -6.590 | +0.145 | +6.157 | -3.436 | +6.028 | Large loan amount pulls score strongly down (-6.21); higher savings pushes score up (+6.16). |
-| **14** | 0.055 | Large loan, long duration, risky checking, critical/good history | -8.749 | -2.692 | +0.633 | +0.762 | +0.565 | +0.037 | +2.828 | Both larger amount (-8.75) and longer duration (-2.69) pull score down; checking/history push up. |
-| **15** **[TOP 5]** | 0.069 | Large loan, long duration, healthy/no checking, non-critical history | +0.092 | +1.537 | -2.383 | +4.019 | +1.028 | +2.434 | +3.698 | Positive bias (+3.70); better credit history, savings, and employment push score up. |
-| **16** | 0.059 | Large loan, long duration, healthy/no checking, critical/good history | -5.923 | -5.276 | -0.456 | +0.445 | -1.437 | +6.742 | +0.179 | Larger amount (-5.92) and longer duration (-5.28) pull score down; longer employment (+6.74) pushes up. |
+> **Note on interpreting consequent coefficients:** Individual Sugeno consequent coefficients ($p_1 \dots p_6, r$) interact non-linearly across overlapping rules via the normalised firing strengths $\bar{w}_r(x)$ and are **not independently interpretable** (for example, a positive slope in one rule can be offset by negative slopes or biases in neighbouring rules). Explain model behaviour through the **one-at-a-time sensitivity curves in Section 4** instead.
+
+| Rule | Mean $\bar{w}$ | Plain-English IF | $p_1$ (Amt) | $p_2$ (Dur) | $p_3$ (Acct) | $p_4$ (Hist) | $p_5$ (Sav) | $p_6$ (Emp) | $r$ (Bias) |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| **1** **[TOP 5]** | 0.070 | Small loan, short duration, risky checking, non-critical history | -8.225 | -4.022 | +1.820 | +2.783 | +4.126 | +4.761 | -1.124 |
+| **2** | 0.053 | Small loan, short duration, risky checking, critical/good history | +2.568 | -6.981 | -3.059 | -0.332 | +0.587 | -4.527 | +2.250 |
+| **3** | 0.068 | Small loan, short duration, healthy/no checking, non-critical history | -0.468 | -2.145 | +0.798 | -2.530 | +0.486 | +1.288 | +1.777 |
+| **4** | 0.058 | Small loan, short duration, healthy/no checking, critical/good history | +1.617 | -6.581 | +6.626 | -1.499 | -2.279 | -3.447 | -3.727 |
+| **5** **[TOP 5]** | 0.072 | Small loan, long duration, risky checking, non-critical history | +9.359 | -4.758 | +5.668 | -4.674 | -4.033 | +0.018 | -4.976 |
+| **6** | 0.053 | Small loan, long duration, risky checking, critical/good history | +9.864 | +0.345 | -1.260 | +0.345 | -3.381 | +5.326 | -2.078 |
+| **7** | 0.067 | Small loan, long duration, healthy/no checking, non-critical history | +1.396 | +0.846 | +0.820 | -10.752 | -1.129 | -6.084 | +3.309 |
+| **8** | 0.057 | Small loan, long duration, healthy/no checking, critical/good history | +5.156 | -2.149 | +10.282 | +3.108 | +4.256 | +2.310 | -3.875 |
+| **9** **[TOP 5]** | 0.069 | Large loan, short duration, risky checking, non-critical history | -2.549 | +11.153 | -1.443 | +2.529 | -4.491 | -0.861 | +1.380 |
+| **10** | 0.052 | Large loan, short duration, risky checking, critical/good history | -4.893 | +6.001 | +6.846 | -0.289 | +1.610 | -1.046 | +3.756 |
+| **11** | 0.066 | Large loan, short duration, healthy/no checking, non-critical history | -4.723 | +1.212 | -6.849 | +11.445 | +0.278 | +4.716 | +0.461 |
+| **12** | 0.057 | Large loan, short duration, healthy/no checking, critical/good history | +0.597 | +0.371 | -3.490 | -0.330 | -1.057 | -6.055 | +2.324 |
+| **13** **[TOP 5]** | 0.075 | Large loan, long duration, risky checking, non-critical history | -6.209 | +0.441 | -6.590 | +0.145 | +6.157 | -3.436 | +6.028 |
+| **14** | 0.055 | Large loan, long duration, risky checking, critical/good history | -8.749 | -2.692 | +0.633 | +0.762 | +0.565 | +0.037 | +2.828 |
+| **15** **[TOP 5]** | 0.069 | Large loan, long duration, healthy/no checking, non-critical history | +0.092 | +1.537 | -2.383 | +4.019 | +1.028 | +2.434 | +3.698 |
+| **16** | 0.059 | Large loan, long duration, healthy/no checking, critical/good history | -5.923 | -5.276 | -0.456 | +0.445 | -1.437 | +6.742 | +0.179 |
 
 ---
 
@@ -104,6 +125,13 @@ Median baseline `P(Good) = 0.7930`:
   - **Check:** Strictly monotone increasing with lower default rate.
 - **Credit History (`credit_history`):** `no credits taken -> 0.5967`, `all credits at this bank paid back duly -> 0.6462`, `existing credits paid back duly till now -> 0.7930`, `delay in paying off in the past -> 0.8046`, `critical account -> 0.8688`.
   - **Flagged anomaly:** `delay in paying off in the past` (`0.8046`) scores 0.012 higher than `existing credits paid back duly till now` (`0.7930`), reflecting their nearly identical empirical default rates (`31.82%` vs `31.89%`) plus smoothing.
+- **Savings Account (`status_savings`, ordered by empirical default rate):** `< 100 DM -> 0.7930`, `100 to < 500 DM -> 0.7932`, `unknown/ no savings account -> 0.8163`, `500 to < 1000 DM -> 0.8190`, `>= 1000 DM -> 0.8244`.
+  - **Check:** Strictly monotone non-decreasing as empirical default rate drops.
+- **Years of Employment (`years_employment`, ordered by empirical default rate):** `< 1 year -> 0.7144`, `unemployed -> 0.7231`, `1 to < 4 years -> 0.7930`, `4 to < 7 years -> 0.8379`, `>= 7 years -> 0.8661`.
+  - **Check:** Strictly monotone increasing by empirical default rate (`< 1 year` has 40.7% empirical default vs `unemployed` 37.1% in the 1994 dataset, so `< 1 year` scores slightly lower than `unemployed`; not strictly monotone by raw tenure order).
+- **Credit Amount 20-Point Sweep (`250 DM` to `18,000 DM`):**
+  - `250.00 -> 0.6440`, `1,184.21 -> 0.7993` (peak), `2,118.42 -> 0.7962`, `3,052.63 -> 0.7785`, `3,986.84 -> 0.7565`, `4,921.05 -> 0.7328`, `5,855.26 -> 0.7086`, `6,789.47 -> 0.6842`, `7,723.68 -> 0.6601`, `8,657.89 -> 0.6363`, `9,592.11 -> 0.6131`, `10,526.32 -> 0.5905`, `11,460.53 -> 0.5685`, `12,394.74 -> 0.5473`, `13,328.95 -> 0.5268`, `14,263.16 -> 0.5070`, `15,197.37 -> 0.4880`, `16,131.58 -> 0.4698`, `17,065.79 -> 0.4522`, `18,000.00 -> 0.4354`.
+  - **Check:** Rises from `250 DM` (`0.6440`) to a peak at `1,184 DM` (`0.7993`), then **strictly monotone decreasing** all the way to `18,000 DM` (`0.4354`).
 
 > **Important limitation flagged:** Because `l2_reg = 0.001` is small, individual Sugeno consequent slopes $p_{r,j}$ can be large in magnitude (up to $\pm 11$), which can cause local linear extrapolation at extreme feature corners (e.g., all inputs at `0.0` or `1.0`). See the Risky worked example below.
 

@@ -31,6 +31,16 @@ All metrics agree well within one fold standard deviation (~3–4% on accuracy/b
 
 Balanced accuracy is ~50% and AUC is ~0.50, confirming there is **no target leakage** in preprocessing, encoding, calibration, or threshold selection.
 
+### 20-Shuffle Label-Permutation Null Distribution (`5x2 CV` each, seeds `0..19`)
+
+| Model | Null AUC Mean | Null AUC Std | Null Min | Null Max | Real AUC | `z`-score above null |
+|---|---:|---:|---:|---:|---:|---:|
+| Logistic Regression | 0.5091 | 0.0215 | 0.4787 | 0.5568 | 0.776 | **+12.41 SD** |
+| SVM (RBF) | 0.5038 | 0.0271 | 0.4610 | 0.5578 | 0.780 | **+10.20 SD** |
+| ANFIS (Neuro-Fuzzy) | 0.5005 | 0.0151 | 0.4765 | 0.5348 | 0.781 | **+18.53 SD** |
+
+All three null means sit right at `0.50–0.51` (`max <= 0.558`), and the real-label AUCs sit **10.2 to 18.5 standard deviations** above the permutation null distribution ($p < 0.05$ non-parametric, 0/20 shuffles come anywhere close to real AUC).
+
 ---
 
 ## 3. Leakage Audit (File & Line Numbers)

@@ -130,8 +130,23 @@ tab_assess, tab_batch, tab_perf, tab_rules, tab_about = st.tabs([
     "Batch scoring",
     "Model performance",
     "Fuzzy rules",
-    "About & privacy",
+    "About & limitations",
 ])
+
+# Global limitations notice — collapsed by default
+with st.expander("⚠️ Important Limitations — read before using", expanded=False):
+    st.markdown("""
+**This is a research prototype trained on 1,000 historical German loans (1994). NOT suitable for real lending decisions.**
+
+1. **ANFIS can approve some extreme applicants** that the ensemble flags Bad (e.g., Risky preset: 60 months / 15,000 DM).
+   ANFIS is shown as an *explanation / second opinion*, not the primary classifier.
+2. **Model differences are not statistically detectable.** Under 5×5 CV, AUC/BalAcc differences between LR, SVM,
+   ensembles and ANFIS are within fold noise (Nadeau–Bengio p > 0.55).
+3. **Data is from 1994 Germany.** Associations here are historical patterns; they are **not causal rules** and
+   may not generalise to modern lending contexts.
+4. **No fairness analysis was performed.** The dataset includes `age` and `status_and_sex` fields;
+   protected-attribute bias has not been assessed.
+""")
 
 
 # ===========================================================================
@@ -209,28 +224,34 @@ with tab_assess:
         st.divider()
 
         # --- Verdict cards ---
+        # PRIMARY verdict comes from the ensemble; ANFIS is a secondary / explanation opinion.
         c1, c2, c3 = st.columns(3)
         with c1:
-            st.subheader("Ensemble Verdict")
+            st.subheader("🏦 Ensemble Verdict  *(Primary)*")
             if res["decision"] == "Good":
                 st.success(f"✅ GOOD credit — P(Good) = {res['p_ensemble']:.1%}")
             else:
-                st.error(f"⚠️ BAD credit risk — P(Good) = {res['p_ensemble']:.1%}")
+                st.error(f"❌ BAD credit risk — P(Good) = {res['p_ensemble']:.1%}")
             st.progress(float(np.clip(res["p_ensemble"], 0.0, 1.0)))
-            st.caption(f"ACO-weighted soft vote | OOF threshold = {res['aco_threshold']:.2f}")
+            st.caption(
+                f"ACO-weighted soft vote (LR + SVM + MLP) | OOF threshold = {res['aco_threshold']:.2f}. "
+                "This is the authoritative decision."
+            )
 
         with c2:
-            st.subheader("ANFIS Risk Band")
+            st.subheader("🧠 ANFIS Second Opinion")
             getattr(st, BAND_STYLE[res["anfis_band"]])(
                 f"**{res['anfis_band']}** — P(Good) = {res['anfis_score']:.1%}"
             )
             st.progress(float(np.clip(res["anfis_score"], 0.0, 1.0)))
             st.caption(
-                f"Platt-calibrated 16-rule ANFIS ({res['anfis_decision']} at threshold {art['anfis_threshold']:.2f})"
+                f"16-rule Sugeno ANFIS (Platt-calibrated) classifies as "
+                f"**{res['anfis_decision']}** at threshold {art['anfis_threshold']:.2f}. "
+                "Used for interpretability, not the primary classifier."
             )
 
         with c3:
-            st.subheader("Model Agreement")
+            st.subheader("📊 Model Agreement")
             decisions = {
                 "LR": "Good" if res["p_models"]["Logistic Regression"] >= 0.5 else "Bad",
                 "SVM": "Good" if res["p_models"]["SVM (RBF)"] >= 0.5 else "Bad",
@@ -240,22 +261,47 @@ with tab_assess:
                 "ANFIS": res["anfis_decision"],
             }
             n_good = sum(1 for v in decisions.values() if v == "Good")
-            agree_label = "Full agreement" if n_good in (0, len(decisions)) else f"Split ({n_good}/{len(decisions)} say Good)"
+            agree_label = (
+                "Full agreement ✅"
+                if n_good in (0, len(decisions))
+                else f"Split — {n_good}/{len(decisions)} say Good"
+            )
             st.metric("Consensus", agree_label)
             st.caption(f"QP benchmark: **{res['decision_qp']}** (P(Good) = {res['p_qp']:.1%})")
 
-        # Warning on disagreement or near-threshold
+        # --- Phase 3: Prominent disagreement warning (Ensemble vs ANFIS) ---
+        ens_says = res["decision"]
+        anf_says = res["anfis_decision"]
+        if ens_says != anf_says:
+            st.warning(
+                f"⚠️ **Model disagreement:** The ensemble classifies this applicant as "
+                f"**{ens_says}** (P(Good) = {res['p_ensemble']:.1%}), "
+                f"while ANFIS (16-rule interpretable model) classifies as "
+                f"**{anf_says}** (P(Good) = {res['anfis_score']:.1%}). "
+                "This can occur for unusual feature combinations. "
+                "**The ensemble decision is the primary verdict.**"
+            )
+
+        # --- Phase 3: Extreme-corner extrapolation warning ---
+        last_duration = last_row.get("month_duration", 0)
+        last_amount = last_row.get("credit_amount", 0)
+        if last_duration > 48 and last_amount > 12000:
+            st.warning(
+                "⚠️ **Extreme applicant profile:** Duration > 48 months AND credit amount > 12,000 DM. "
+                "The ANFIS model may extrapolate unreliably in this region due to sparse training data "
+                "at extreme values. The ensemble prediction is more reliable here."
+            )
+
+        # Near-threshold borderline note (soft; only shown when no disagreement already flagged)
         near_ens = abs(res["p_ensemble"] - res["aco_threshold"]) <= 0.05
         near_anf = abs(res["anfis_score"] - art["anfis_threshold"]) <= 0.05
-        if 0 < n_good < len(decisions) or near_ens or near_anf:
+        if ens_says == anf_says and (near_ens or near_anf):
             reasons = []
-            if 0 < n_good < len(decisions):
-                reasons.append("models disagree on Good vs Bad")
             if near_ens:
-                reasons.append(f"Ensemble P(Good) is within 5% of threshold ({res['aco_threshold']:.2f})")
+                reasons.append(f"Ensemble P(Good) ≈ threshold ({res['aco_threshold']:.2f})")
             if near_anf:
-                reasons.append(f"ANFIS P(Good) is within 5% of threshold ({art['anfis_threshold']:.2f})")
-            st.warning("⚠️ **Borderline case:** " + "; ".join(reasons) + ". Manual review recommended.")
+                reasons.append(f"ANFIS P(Good) ≈ threshold ({art['anfis_threshold']:.2f})")
+            st.info("ℹ️ **Near-threshold:** " + "; ".join(reasons) + ". Manual review recommended.")
 
         # --- Model comparison table ---
         st.subheader("All Model Opinions")
@@ -512,22 +558,56 @@ with tab_rules:
 
 
 # ===========================================================================
-# TAB 5 - ABOUT & PRIVACY
+# TAB 5 - ABOUT & LIMITATIONS
 # ===========================================================================
 with tab_about:
     st.markdown("""
 ### Methodology
-1. **Base Machine Learning Models:** Logistic Regression, SVM (RBF), and MLP Neural Network trained on 48 one-hot encoded & standardized features.
-2. **Swarm Intelligence & Mathematical Optimization:** Ant Colony Optimization (ACO) selects voting weights optimizing `0.4 * Accuracy + 0.6 * Bad Recall` on a validation split; Quadratic Programming (QP) provides a variance-vs-accuracy benchmark.
-3. **Soft Computing (ANFIS):** A 5-layer first-order Sugeno system with **16 rules** (`[2, 2, 2, 2, 1, 1]` MFs) over `log1p(credit_amount)`, `log1p(month_duration)`, and smoothed target-rate encodings (`status_account`, `credit_history`, `status_savings`, `years_employment`), trained with class-weighted LSE + Adam + early stopping and Platt-calibrated to `[0, 1]`.
+1. **Base Machine Learning Models:** Logistic Regression, SVM (RBF), and MLP Neural Network trained on
+   48 one-hot encoded & standardized features.
+2. **Swarm Intelligence & Mathematical Optimization:** Ant Colony Optimization (ACO) selects voting
+   weights optimizing `0.4 × Accuracy + 0.6 × Bad Recall` on a validation split; Quadratic Programming
+   (QP) provides a variance-vs-accuracy benchmark.
+3. **Soft Computing (ANFIS):** A 5-layer first-order Sugeno neuro-fuzzy system with **16 rules**
+   (`[2, 2, 2, 2, 1, 1]` MFs) over `log1p(credit_amount)`, `log1p(month_duration)`, and smoothed
+   target-rate encodings of `status_account`, `credit_history`, `status_savings`, `years_employment`.
+   Trained with class-weighted LSE + Adam optimiser + early stopping, then Platt-calibrated to `[0, 1]`.
+   **ANFIS is used for interpretability (second opinion), not as the primary classifier.**
+
+### Performance (5×5 Repeated Stratified CV, 1,000 samples)
+| Model | Accuracy | Balanced Acc | Good Recall | Bad Recall | AUC |
+|---|---|---|---|---|---|
+| Logistic Regression | 73.0% | 70.6% | 76.3% | 65.0% | 0.776 |
+| SVM (RBF) | 73.0% | 70.9% | 75.6% | 66.2% | 0.780 |
+| ACO Ensemble | 73.3% | 71.5% | 75.6% | 67.4% | 0.781 |
+| ANFIS (16 rules) | **73.1%** | **71.6%** | **75.3%** | **67.9%** | **0.781** |
+
+Nadeau–Bengio corrected p-values between all pairs > 0.55 — differences are **not statistically significant**.
 
 ### Limitations
-- Trained on **1,000 historical German loans (1994)** — an academic prototype, **not suitable for real lending decisions**.
-- **No fairness analysis** has been performed; the dataset contains `age` and `status_and_sex` fields.
-- Under 5x5 CV, accuracy/AUC differences between LR, SVM, the ensembles, and ANFIS are within fold noise (`p > 0.55`).
-- In this dataset, `no checking account` has an 11.7% default rate (a genuine low-risk pattern in the 1994 sample).
+- **ANFIS approves some extreme applicants** that the ensemble flags as Bad (e.g., 60-month / 15,000 DM
+  loans). This is by design: ANFIS uses only 6 inputs vs the ensemble's 48 features and may extrapolate
+  outside its training distribution at extreme values.
+- **Model differences are not statistically detectable** — 1–2% differences in AUC or accuracy across
+  all models are within fold noise with 1,000 samples.
+- **Data is from 1994 Germany.** Historical associations captured here are **not causal rules** and may
+  not generalise to modern lending contexts, different markets, or economic conditions.
+- **No fairness analysis was performed.** The dataset contains `age` and `status_and_sex` features;
+  protected-attribute bias has not been assessed.
+- **Small test set.** The held-out test split is 200 samples (59 Bad) — 1-2 point metric differences
+  are within sampling noise.
+
+### How the System Integrates
+```
+Raw applicant data (20 features)
+        │
+        ├─→ [One-hot + StandardScaler] ─→ LR + SVM + MLP → ACO/QP weights → Ensemble verdict ✅ (PRIMARY)
+        │
+        └─→ [log1p + SmoothedTargetEncoder] ─→ 16-rule ANFIS → Platt P(Good) → Risk band 📋 (EXPLANATION)
+```
 
 ### Data Privacy
 - All predictions run locally in memory from pre-trained artifacts in `models/`.
-- **Applicant inputs are not logged, saved to disk, or sent to external services.** Session history is stored only in temporary browser session state and cleared when the tab closes.
+- **Applicant inputs are not logged, saved to disk, or sent to external services.**
+  Session history is stored only in temporary browser session state and cleared when the tab closes.
 """)
