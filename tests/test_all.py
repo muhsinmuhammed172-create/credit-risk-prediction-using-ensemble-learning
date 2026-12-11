@@ -611,6 +611,123 @@ def test_predictor_batch_consistency():
         assert abs(out["anfis_score"] - b_anfis[i]) < 1e-12
 
 
+def test_currency_roundtrip_grouping_and_clipping():
+    from currency import (
+        DM_MAX,
+        DM_MIN,
+        DM_PER_EUR,
+        EUR_INR,
+        INR_PER_DM,
+        RATE_DATE,
+        clip_dm,
+        dm_to_inr,
+        format_indian_number,
+        format_inr,
+        format_lakh_crore,
+        inr_to_dm,
+    )
+
+    # Rate consistency (computed from constants, never hard-coded)
+    assert isinstance(RATE_DATE, str) and len(RATE_DATE) == 10
+    assert np.isclose(INR_PER_DM, EUR_INR / DM_PER_EUR, rtol=1e-12)
+
+    # DM <-> INR round trip across training range
+    for dm in [DM_MIN, 1200.0, 2319.5, 4000.0, 15000.0, DM_MAX]:
+        inr = dm_to_inr(dm)
+        assert np.isclose(inr, dm * INR_PER_DM, rtol=1e-12)
+        assert np.isclose(inr_to_dm(inr), dm, rtol=1e-12)
+
+    # Indian digit grouping & formatting
+    assert format_indian_number(128009) == "1,28,009"
+    assert format_indian_number(118340) == "1,18,340"
+    assert format_indian_number(999) == "999"
+    assert format_indian_number(1000) == "1,000"
+    assert format_indian_number(12345678) == "1,23,45,678"
+    assert format_inr(118340) == "Rs 1,18,340"
+    assert format_lakh_crore(118340) == "1.18 lakh"
+    assert format_inr(118340, with_lakh=True) == "Rs 1,18,340 (1.18 lakh)"
+    assert format_lakh_crore(12500000) == "1.25 crore"
+
+    # Clipping behaviour at 250 DM and 18,424 DM using dynamic INR constants
+    too_low_inr = dm_to_inr(DM_MIN - 50.0)
+    c_low, flag_low = clip_dm(inr_to_dm(too_low_inr), DM_MIN, DM_MAX)
+    assert c_low == DM_MIN and flag_low is True
+
+    too_high_inr = dm_to_inr(DM_MAX + 500.0)
+    c_high, flag_high = clip_dm(inr_to_dm(too_high_inr), DM_MIN, DM_MAX)
+    assert c_high == DM_MAX and flag_high is True
+
+    inside_inr = dm_to_inr(2500.0)
+    c_mid, flag_mid = clip_dm(inr_to_dm(inside_inr), DM_MIN, DM_MAX)
+    assert np.isclose(c_mid, 2500.0, atol=1e-9) and flag_mid is False
+
+
+def test_presets_regression_and_helpers():
+    models_dir = os.path.join(PROJECT_ROOT, "models")
+    if not os.path.exists(os.path.join(models_dir, "ensemble_artifacts.joblib")):
+        print("    [SKIP] Saved artifacts not found")
+        return
+    sys.path.insert(0, PROJECT_ROOT)
+    from app_pages.helpers import PRESETS, build_html_report, build_opinions_table
+    from currency import dm_to_inr, format_inr
+    from predictor import CreditRiskPredictor
+
+    pred = CreditRiskPredictor(models_dir=models_dir)
+    expected = {
+        "Safe applicant": {
+            "p_ensemble": 0.95390953604,
+            "p_qp": 0.942386931395,
+            "anfis_score": 0.848470205116,
+            "decision": "Good",
+            "decision_qp": "Good",
+            "anfis_decision": "Good",
+            "anfis_band": "Low Risk",
+        },
+        "Risky applicant": {
+            "p_ensemble": 0.362198986833,
+            "p_qp": 0.430294544646,
+            "anfis_score": 0.657322601838,
+            "decision": "Bad",
+            "decision_qp": "Bad",
+            "anfis_decision": "Good",
+            "anfis_band": "Medium-High Risk",
+        },
+        "Borderline applicant": {
+            "p_ensemble": 0.81441063652,
+            "p_qp": 0.770993101377,
+            "anfis_score": 0.630110730723,
+            "decision": "Good",
+            "decision_qp": "Good",
+            "anfis_decision": "Bad",
+            "anfis_band": "Medium-High Risk",
+        },
+    }
+
+    for pname, exp in expected.items():
+        res = pred.predict(PRESETS[pname])
+        assert np.isclose(res["p_ensemble"], exp["p_ensemble"], atol=1e-10)
+        assert np.isclose(res["p_qp"], exp["p_qp"], atol=1e-10)
+        assert np.isclose(res["anfis_score"], exp["anfis_score"], atol=1e-10)
+        assert res["decision"] == exp["decision"]
+        assert res["decision_qp"] == exp["decision_qp"]
+        assert res["anfis_decision"] == exp["anfis_decision"]
+        assert res["anfis_band"] == exp["anfis_band"]
+
+    # Opinions table: no None / nan, explicit '—', QP weights shown in QP row
+    res_safe = pred.predict(PRESETS["Safe applicant"])
+    tbl = build_opinions_table(res_safe)
+    assert not tbl.isna().any().any()
+    assert "None" not in tbl.to_string()
+    qp_row = tbl[tbl["Model"] == "QP-Optimized Ensemble"].iloc[0]
+    assert qp_row["ACO weight"] == "—"
+    assert "LR 0.00 / SVM 1.00 / MLP 0.00" in qp_row["QP weight"]
+
+    # HTML report includes INR conversion computed dynamically
+    html_out = build_html_report(PRESETS["Safe applicant"], res_safe)
+    expected_inr = format_inr(dm_to_inr(PRESETS["Safe applicant"]["credit_amount"]))
+    assert expected_inr in html_out
+
+
 # ===========================================================================
 # RUNNER
 # ===========================================================================
@@ -649,6 +766,9 @@ ALL_TESTS = [
     test_anfis_platt_save_load_roundtrip,
     test_predictor_end_to_end,
     test_predictor_batch_consistency,
+    # App / Currency / Regression tests
+    test_currency_roundtrip_grouping_and_clipping,
+    test_presets_regression_and_helpers,
 ]
 
 

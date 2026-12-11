@@ -9,6 +9,8 @@ import html
 import numpy as np
 import pandas as pd
 
+from currency import INR_PER_DM, RATE_DATE, dm_to_inr, format_inr
+
 
 # ---------------------------------------------------------------------------
 # Quick-fill applicant presets (verified against data/german_credit_data.csv)
@@ -235,6 +237,66 @@ def validate_batch_df(df: pd.DataFrame, art: dict) -> tuple[list[str], list[str]
 
 
 # ---------------------------------------------------------------------------
+# Model opinions table helper (clean string formatting, no 'None' / NaN)
+# ---------------------------------------------------------------------------
+
+def build_opinions_table(res: dict) -> pd.DataFrame:
+    """
+    Build the All Model Opinions table with '—' instead of None/NaN and
+    explicit QP weights (LR/SVM/MLP) in the QP-Optimized Ensemble row.
+    """
+    w = res["aco_weights"]
+    wq = res["qp_weights"]
+    qp_str = f"LR {wq[0]:.2f} / SVM {wq[1]:.2f} / MLP {wq[2]:.2f}"
+    aco_str = f"LR {w[0]:.2f} / SVM {w[1]:.2f} / MLP {w[2]:.2f}"
+    rows = [
+        {
+            "Model": "Logistic Regression",
+            "P(Good)": f"{res['p_models']['Logistic Regression']:.1%}",
+            "ACO weight": f"{w[0]:.2f}",
+            "QP weight": f"{wq[0]:.2f}",
+            "Decision": "Good" if res["p_models"]["Logistic Regression"] >= 0.5 else "Bad",
+        },
+        {
+            "Model": "SVM (RBF)",
+            "P(Good)": f"{res['p_models']['SVM (RBF)']:.1%}",
+            "ACO weight": f"{w[1]:.2f}",
+            "QP weight": f"{wq[1]:.2f}",
+            "Decision": "Good" if res["p_models"]["SVM (RBF)"] >= 0.5 else "Bad",
+        },
+        {
+            "Model": "Neural Network (MLP)",
+            "P(Good)": f"{res['p_models']['Neural Network']:.1%}",
+            "ACO weight": f"{w[2]:.2f}",
+            "QP weight": f"{wq[2]:.2f}",
+            "Decision": "Good" if res["p_models"]["Neural Network"] >= 0.5 else "Bad",
+        },
+        {
+            "Model": "ACO-Optimized Ensemble",
+            "P(Good)": f"{res['p_ensemble']:.1%}",
+            "ACO weight": aco_str,
+            "QP weight": "—",
+            "Decision": res["decision"],
+        },
+        {
+            "Model": "QP-Optimized Ensemble",
+            "P(Good)": f"{res['p_qp']:.1%}",
+            "ACO weight": "—",
+            "QP weight": qp_str,
+            "Decision": res["decision_qp"],
+        },
+        {
+            "Model": "ANFIS (16 rules)",
+            "P(Good)": f"{res['anfis_score']:.1%}",
+            "ACO weight": "—",
+            "QP weight": "—",
+            "Decision": res["anfis_decision"],
+        },
+    ]
+    return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
 # Single-applicant HTML report generator
 # ---------------------------------------------------------------------------
 
@@ -252,10 +314,18 @@ def build_html_report(row: dict, res: dict) -> str:
             f"<td>{r['Influence']:.1%}</td></tr>"
         )
 
-    inputs_rows = "".join(
-        f"<tr><td><strong>{esc(str(k))}</strong></td><td>{esc(str(v))}</td></tr>"
-        for k, v in row.items()
-    )
+    dm_amt = float(row.get("credit_amount", 0.0))
+    inr_amt = dm_to_inr(dm_amt)
+    inputs_rows_list = []
+    for k, v in row.items():
+        if k == "credit_amount":
+            val_str = f"{dm_amt:,.0f} DM (approx. {format_inr(inr_amt, with_lakh=True)} at 1 DM = Rs {INR_PER_DM:.2f})"
+        else:
+            val_str = str(v)
+        inputs_rows_list.append(
+            f"<tr><td><strong>{esc(str(k))}</strong></td><td>{esc(val_str)}</td></tr>"
+        )
+    inputs_rows = "".join(inputs_rows_list)
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -275,10 +345,12 @@ def build_html_report(row: dict, res: dict) -> str:
 </head>
 <body>
   <h1>Intelligent Credit Risk Assessment Report</h1>
-  <p class="note">Academic prototype trained on the German Credit Dataset (1,000 historical loans). Not for real lending decisions.</p>
+  <p class="note">Academic prototype trained on the German Credit Dataset (1,000 historical loans, 1994 Germany). Not for real lending decisions.</p>
+  <p class="note">Amounts are German DM (1994 data). Rupee values are approximate exchange-rate conversions for readability only (1 DM = Rs {INR_PER_DM:.2f}, set {esc(RATE_DATE)}); the model is not calibrated for Indian borrowers.</p>
 
   <div class="card">
     <div class="verdict">Ensemble Verdict: {esc(res['decision'])} (P(Good) = {res['p_ensemble']:.1%}, threshold = {res['aco_threshold']:.2f})</div>
+    <p><strong>Loan Principal:</strong> {dm_amt:,.0f} DM (approx. {esc(format_inr(inr_amt, with_lakh=True))})</p>
     <p><strong>ANFIS Risk Band:</strong> {esc(res['anfis_band'])} (Calibrated P(Good) = {res['anfis_score']:.1%}, threshold = {res.get('anfis_threshold', 0.64):.2f})</p>
     <p><strong>QP Benchmark:</strong> {esc(res['decision_qp'])} (P(Good) = {res['p_qp']:.1%})</p>
   </div>

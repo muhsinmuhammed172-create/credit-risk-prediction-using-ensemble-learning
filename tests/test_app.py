@@ -50,6 +50,77 @@ def test_app_preset_and_predict():
     assert len(at.session_state["history"]) == 1
 
 
+def test_app_whatif_resets_between_assessments():
+    """Fix 1: assessment A -> move what-if -> assessment B -> sliders start at B with +0.0 pp delta."""
+    at = AppTest.from_file(os.path.join(PROJECT_ROOT, "app.py"), default_timeout=30)
+    at.run()
+    assert not at.exception
+
+    # Assessment A: Safe applicant (dur=9, amt=1200, rate=2)
+    next(b for b in at.button if b.label == "Safe applicant").click().run()
+    next(b for b in at.button if b.label == "Assess risk").click().run()
+    assert not at.exception
+
+    # Tweak what-if sliders away from Safe values
+    next(s for s in at.slider if s.label == "What-if duration (months)").set_value(36).run()
+    next(s for s in at.slider if s.label == "What-if credit amount (DM)").set_value(8000.0).run()
+    next(s for s in at.slider if s.label == "What-if installment rate (1-4)").set_value(4).run()
+
+    # Assessment B: Borderline applicant (dur=24, amt=4000, rate=3)
+    next(b for b in at.button if b.label == "Borderline applicant").click().run()
+    next(b for b in at.button if b.label == "Assess risk").click().run()
+    assert not at.exception
+
+    wi_dur = next(s for s in at.slider if s.label == "What-if duration (months)")
+    wi_amt = next(s for s in at.slider if s.label == "What-if credit amount (DM)")
+    wi_rate = next(s for s in at.slider if s.label == "What-if installment rate (1-4)")
+    assert wi_dur.value == 24
+    assert wi_amt.value == 4000.0
+    assert wi_rate.value == 3
+
+    m_ens = next(m for m in at.metric if m.label == "What-if Ensemble P(Good)")
+    m_anf = next(m for m in at.metric if m.label == "What-if ANFIS P(Good)")
+    assert m_ens.delta == "+0.0 pp"
+    assert m_anf.delta == "+0.0 pp"
+
+
+def test_app_inr_mode_and_clipping():
+    """Part B: INR sidebar mode converts dynamically from currency constants & clips at 250 / 18424 DM."""
+    from currency import DM_MAX, DM_MIN, dm_to_inr
+
+    at = AppTest.from_file(os.path.join(PROJECT_ROOT, "app.py"), default_timeout=30)
+    at.run()
+    assert not at.exception
+
+    # Check LR explanation caption exists after an assessment
+    next(b for b in at.button if b.label == "Safe applicant").click().run()
+    next(b for b in at.button if b.label == "Assess risk").click().run()
+    caps = [c.value for c in at.caption]
+    assert any("LR currently has ACO weight 0.00" in c for c in caps)
+
+    # Switch sidebar to Indian rupees
+    at.sidebar.radio[0].set_value("Indian rupees").run()
+    assert not at.exception
+
+    # Below 250 DM -> clipped to DM_MIN with visible warning
+    inr_input = next(n for n in at.number_input if "Indian Rupees" in n.label)
+    inr_low = max(1, int(round(dm_to_inr(DM_MIN - 50.0))))
+    inr_input.set_value(inr_low)
+    next(b for b in at.button if b.label == "Assess risk").click().run()
+    assert not at.exception
+    assert at.session_state["last_row"]["credit_amount"] == DM_MIN
+    assert any("clipped to" in w.value.lower() for w in at.warning)
+
+    # Above 18,424 DM -> clipped to DM_MAX with visible warning
+    inr_input = next(n for n in at.number_input if "Indian Rupees" in n.label)
+    inr_high = int(round(dm_to_inr(DM_MAX + 500.0)))
+    inr_input.set_value(inr_high)
+    next(b for b in at.button if b.label == "Assess risk").click().run()
+    assert not at.exception
+    assert at.session_state["last_row"]["credit_amount"] == DM_MAX
+    assert any("clipped to" in w.value.lower() for w in at.warning)
+
+
 def test_app_rules_search():
     at = AppTest.from_file(os.path.join(PROJECT_ROOT, "app.py"), default_timeout=30)
     at.run()
@@ -81,6 +152,8 @@ if __name__ == "__main__":
     for fn in [
         test_app_loads_and_tabs_render,
         test_app_preset_and_predict,
+        test_app_whatif_resets_between_assessments,
+        test_app_inr_mode_and_clipping,
         test_app_rules_search,
         test_batch_validator_helper,
     ]:
